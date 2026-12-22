@@ -93,6 +93,10 @@ cargo test --workspace
 cargo test --release -p heart-plugins --test engine -- --ignored --nocapture   # vitesse
 ```
 
+## Contribuer
+
+Voir [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 heartai est un logiciel libre, distribué sous [licence MIT](LICENSE).
