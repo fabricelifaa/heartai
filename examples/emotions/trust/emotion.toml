@@ -1,0 +1,21 @@
+# Exemple de niveau 2 : la confiance se gagne lentement et se perd d'un coup.
+# Cette asymétrie ne peut pas s'écrire avec les formules d'un fichier TOML.
+api = 1
+id = "trust"
+version = "1.0.0"
+name = "Confiance"
+kind = "emotion"
+half_life_s = 604800
+wasm = "emotion.wasm"
+
+[baseline]
+value = 0.30
+traits = { agreeableness = 0.40, neuroticism = -0.20 }
+
+[decision]
+other_gain = 0.30
+risk = 0.20
+
+[expression]
+threshold = 0.60
+hint = "Ton ouvert et direct, comme avec quelqu'un de fiable."

@@ -1,0 +1,21 @@
+[package]
+name = "trust"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Hors du workspace principal : ce crate vise wasm32-unknown-unknown.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

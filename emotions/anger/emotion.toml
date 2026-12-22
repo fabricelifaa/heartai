@@ -1,0 +1,27 @@
+api = 1
+id = "anger"
+version = "1.0.0"
+name = "Colère"
+kind = "emotion"
+half_life_s = 2700
+
+[baseline]
+value = 0.05
+traits = { agreeableness = -0.20, neuroticism = 0.10 }
+
+[gain]
+traits = { agreeableness = -0.60 }
+
+[appraisal]
+fairness = -0.70
+goal = -0.30
+
+[decision]
+self_gain = 0.30
+other_gain = -0.40
+fairness = 0.50
+risk = 0.30
+
+[expression]
+threshold = 0.35
+hint = "Ton ferme et direct, sans insulte ni agressivité."

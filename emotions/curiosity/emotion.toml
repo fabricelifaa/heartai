@@ -1,0 +1,25 @@
+api = 1
+id = "curiosity"
+version = "1.0.0"
+name = "Curiosité"
+kind = "emotion"
+half_life_s = 14400
+
+[baseline]
+value = 0.30
+traits = { openness = 0.50 }
+
+[gain]
+traits = { openness = 0.50 }
+
+[appraisal]
+novelty = 0.80
+threat = -0.20
+
+[decision]
+novelty = 0.80
+effort = 0.20
+
+[expression]
+threshold = 0.50
+hint = "Ton intéressé, une question ouverte quand elle est utile."

@@ -1,0 +1,25 @@
+api = 1
+id = "fear"
+version = "1.0.0"
+name = "Peur"
+kind = "emotion"
+half_life_s = 3600
+
+[baseline]
+value = 0.10
+traits = { neuroticism = 0.30 }
+
+[gain]
+traits = { neuroticism = 0.80 }
+
+[appraisal]
+threat = 0.90
+goal = -0.10
+
+[decision]
+risk = -1.00
+novelty = -0.30
+
+[expression]
+threshold = 0.40
+hint = "Ton prudent, phrases plus courtes, attention aux risques."

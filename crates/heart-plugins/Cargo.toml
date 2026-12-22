@@ -1,0 +1,29 @@
+[package]
+name = "heart-plugins"
+description = "Chargement et vérification des plugins TOML et WebAssembly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sha2.workspace = true
+heart-core.workspace = true
+heart-store.workspace = true
+serde.workspace = true
+schemars.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+wasmtime.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile.workspace = true
+wat.workspace = true
+wit-component.workspace = true
+wit-parser.workspace = true

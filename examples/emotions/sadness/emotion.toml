@@ -1,0 +1,25 @@
+api = 1
+id = "sadness"
+version = "1.0.0"
+name = "Tristesse"
+kind = "emotion"            # "emotion" ou "drive"
+half_life_s = 21600
+
+[baseline]
+value = 0.10
+traits = { neuroticism = 0.20 }
+
+[gain]
+traits = { neuroticism = 0.50 }
+
+[appraisal]
+goal = -0.60
+other_gain = -0.20
+
+[decision]
+novelty = -0.40
+effort = -0.50
+
+[expression]
+threshold = 0.40
+hint = "Ton plus calme et plus lent, sans plainte."

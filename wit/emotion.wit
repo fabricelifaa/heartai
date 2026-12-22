@@ -1,0 +1,23 @@
+package heartai:emotion@1.0.0;
+
+interface types {
+  record appraisal {
+    goal: f64, novelty: f64, threat: f64,
+    fairness: f64, self-gain: f64, other-gain: f64,
+  }
+  record personality {
+    openness: f64, conscientiousness: f64, extraversion: f64,
+    agreeableness: f64, neuroticism: f64,
+  }
+  record context {
+    appraisal: appraisal,
+    personality: personality,
+    intensity: f64,
+    baseline: f64,
+  }
+}
+
+world emotion {
+  use types.{context};
+  export evaluate: func(ctx: context) -> result<f64, string>;
+}

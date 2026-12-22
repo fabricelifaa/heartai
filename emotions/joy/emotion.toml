@@ -1,0 +1,27 @@
+api = 1
+id = "joy"
+version = "1.0.0"
+name = "Joie"
+kind = "emotion"
+half_life_s = 7200
+
+[baseline]
+value = 0.30
+traits = { extraversion = 0.30, neuroticism = -0.20 }
+
+[gain]
+traits = { extraversion = 0.50 }
+
+[appraisal]
+goal = 0.60
+self_gain = 0.20
+other_gain = 0.20
+
+[decision]
+other_gain = 0.30
+risk = 0.30
+novelty = 0.20
+
+[expression]
+threshold = 0.50
+hint = "Ton chaleureux et léger, un peu d'entrain."

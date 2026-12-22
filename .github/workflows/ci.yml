@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  performance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --locked --release -p heart-plugins --test engine -- --ignored --nocapture
+
+  example-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+      - run: cargo build --locked --release --target wasm32-unknown-unknown
+        working-directory: examples/emotions/trust
+      - name: Teste le composant recompilé à la place de celui du dépôt
+        run: |
+          cargo run --locked -p heart-plugins --example componentize -- \
+            examples/emotions/trust/target/wasm32-unknown-unknown/release/trust.wasm \
+            examples/emotions/trust/emotion.wasm
+          cargo test --locked -p heart-plugins --test engine the_example_component

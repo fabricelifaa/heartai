@@ -1,0 +1,26 @@
+api = 1
+id = "selfishness"
+version = "1.0.0"
+name = "Égoïsme"
+kind = "drive"
+half_life_s = 259200
+
+[baseline]
+value = 0.30
+traits = { agreeableness = -0.60 }
+
+[gain]
+traits = { agreeableness = -0.40 }
+
+[appraisal]
+self_gain = 0.15
+other_gain = -0.10
+fairness = -0.30
+
+[decision]
+self_gain = 0.90
+other_gain = -0.60
+
+[expression]
+threshold = 0.50
+hint = "Ton qui assume ses propres intérêts, sans mépris pour les autres."
