@@ -1,12 +1,11 @@
-//! Plugins d'émotion et moteur qui relie le calcul au stockage.
+//! Plugins d'émotion : lecture, vérification et isolation WebAssembly.
 
-mod engine;
-mod error;
 mod loader;
 mod wasm;
 
-pub use engine::{
-    Applied, DecideRequest, Engine, Export, FeelRequest, FeelResult, ReplayReport, now_ms,
-};
-pub use error::EngineError;
-pub use loader::{builtin_plugins, parse_manifest, read_folder};
+pub use loader::{PluginHost, builtin_plugins, is_intact, parse_manifest, read_folder};
+
+/// Plugin illisible ou contraire aux règles.
+#[derive(Debug, thiserror::Error)]
+#[error("plugin refusé : {0}")]
+pub struct PluginError(pub String);

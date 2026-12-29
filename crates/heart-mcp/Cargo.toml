@@ -11,9 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-heart-core.workspace = true
-heart-plugins.workspace = true
-heart-store.workspace = true
+heart-engine.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true

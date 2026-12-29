@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, dead_code)]
 
-use heart_store::PluginRecord;
+use heart_engine::PluginRecord;
 use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
 use wit_parser::Resolve;
 
@@ -82,7 +82,7 @@ pub fn manifest(id: &str) -> String {
 pub fn plugin(id: &str, wasm: &[u8]) -> PluginRecord {
     let dir = tempfile::tempdir().unwrap();
     write_plugin(dir.path(), id, wasm);
-    heart_plugins::read_folder(dir.path()).unwrap()
+    heart_engine::read_folder(dir.path()).unwrap()
 }
 
 pub fn write_plugin(dir: &std::path::Path, id: &str, wasm: &[u8]) {

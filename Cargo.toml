@@ -12,12 +12,16 @@ publish = false
 
 [workspace.dependencies]
 heart-core = { path = "crates/heart-core" }
+heart-engine = { path = "crates/heart-engine" }
+heart-http = { path = "crates/heart-http" }
 heart-store = { path = "crates/heart-store" }
 heart-plugins = { path = "crates/heart-plugins" }
 heart-mcp = { path = "crates/heart-mcp" }
 
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 dirs = "6"
+getrandom = "0.4"
 libm = "0.2"
 proptest = "1.12"
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "macros", "transport-io"] }
@@ -31,8 +35,9 @@ sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", default-features = false, features = ["formatting", "std"] }
-tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "io-std"] }
+tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "io-std", "net"] }
 toml = "1.2"
+tower-http = { version = "0.7", default-features = false, features = ["cors"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 wasmtime = { version = "52.0.0", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }

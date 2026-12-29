@@ -4,7 +4,7 @@
 
 ## 1. Objectif et décisions
 
-Le projet heartai donne à un modèle d’IA une personnalité stable et des émotions persistantes qui influencent ses choix. Il prend la forme d’un moteur local en Rust, relié au modèle par un serveur MCP et un skill.
+Le projet heartai donne à un modèle d’IA une personnalité stable et des émotions persistantes qui influencent ses choix. Il prend la forme d’un moteur local en Rust, relié au modèle par un serveur MCP et un skill. Il fonctionne aussi seul, dans un jeu ou une application.
 
 **Critère de réussite :** face au même choix, deux personnalités décident différemment, et chacune reste cohérente dans le temps.
 
@@ -14,7 +14,7 @@ Le projet heartai donne à un modèle d’IA une personnalité stable et des ém
 | Base de données | SQLite, embarquée dans le binaire |
 | Ajout d’émotions | Un fichier TOML par émotion, puis WebAssembly pour les cas complexes |
 | Connexion aux modèles | Serveur MCP, transport stdio d’abord |
-| Calcul | Déterministe : le moteur n’appelle aucun modèle d’IA |
+| Calcul | Rejouable, même avec du hasard : le moteur n’appelle aucun modèle d’IA |
 | Émotions de départ | Joie, peur, colère, curiosité, égoïsme |
 
 Le modèle interprète la situation et la note sur quelques critères. Le moteur calcule ensuite l’effet sur les émotions et sur la décision. Cette séparation rend chaque décision testable et explicable.
@@ -39,26 +39,31 @@ Dans un jeu, un personnage peut aussi servir de compagnon de discussion. Il gard
 
 ## 2. Architecture
 
-Le projet est un workspace Cargo de cinq crates qui produit un seul binaire, `heartai`.
+Le projet est un workspace Cargo de sept crates qui produit un seul binaire, `heartai`.
 
-*Diagram: Le cœur calcule sans accès direct au modèle ni à la base (architecture · 5 crates, 1 base locale)*
+![Diagram: Le cœur fonctionne avec ou sans modèle d’IA (architecture · 7 crates, 1 base locale)](images/architecture.png)
 
 + Binaire heartai
-  + heart-mcp · valide les appels, expose 4 outils
+  + heart-mcp · expose 4 outils
+  + heart-http · API locale en JSON
   + heart-cli · administration et export
+  + heart-engine (highlighted) · point d’entrée unique, utilisable aussi comme bibliothèque Rust
   + heart-core · émotions, oubli, décision
-  + heart-plugins · charge et vérifie TOML et WebAssembly
-  + heart-store · charge l’état, enregistre le résultat en une transaction
-+ Modèle d’IA et skill · interprète et note la situation
-+ Administrateur · crée les cœurs, branche les émotions
+  + heart-plugins · TOML et WebAssembly
+  + heart-store · transactions et journal
++ Modèle d’IA et skill · note la situation et répond
++ Jeu ou application · avec ou sans modèle
++ Administrateur · crée les cœurs, les règle
 + SQLite · un seul fichier local
 + Modèle d’IA et skill → heart-mcp: outils MCP
++ heart-mcp → heart-engine
++ heart-engine ↔ heart-core
++ Jeu ou application → heart-http: HTTP local
++ heart-http → heart-engine
++ heart-engine ↔ heart-plugins
 + Administrateur → heart-cli: commandes
-+ heart-mcp → heart-core
-+ heart-cli → heart-plugins
-+ heart-plugins → heart-core: règles
-+ heart-core ↔ heart-store
-+ heart-plugins ↔ heart-store
++ heart-cli → heart-engine
++ heart-engine ↔ heart-store
 + heart-store ↔ SQLite
 
 `heart-core` est une bibliothèque pure : ni réseau, ni disque, ni horloge système. L’heure et l’état lui sont passés en paramètres, et les appels au stockage passent par les couches qui l’entourent.
@@ -144,10 +149,41 @@ score(o) = Σ poids[k] × o[k]
 | `fairness` | 0.40 | C +0.40 |
 | `effort` | -0.30 | C +0.30 |
 
-- L’option au score le plus haut est recommandée. En cas d’égalité, la première fournie gagne.
+- L’option au score le plus haut est recommandée quand la surprise est réglée à 0. En cas d’égalité, la première fournie gagne.
 - Une option marquée `blocked` est exclue avant le calcul. Si toutes le sont, aucune recommandation n’est rendue.
 - La réponse donne les scores, l’écart entre les deux premières options et la contribution de chaque émotion à chaque score.
 - La borne de ±1,5 évite qu’un grand nombre d’émotions n’écrase la personnalité.
+
+### Choix imprévisible
+
+Un cœur peut surprendre sans perdre son caractère : il tire son choix au sort, et ses options préférées ont plus de chances de sortir. Le réglage `unpredictability`, de 0 à 1 dans le fichier de profil, dose la surprise. Il vaut 0 par défaut.
+
+```plain
+u01(texte) = (8 premiers octets de SHA-256(seed ‖ texte), lus en big-endian, >> 11) / 2^53
+
+Humeur du moment, pour chaque émotion e :
+k = floor(t_ms / 21 600 000)       f = reste / 21 600 000       s = f² × (3 − 2f)
+h(i) = 2 × u01("mood:{e}:{i}") − 1
+x_vu = clamp(x + 0.15 × unpredictability × (h(k) + (h(k+1) − h(k)) × s), 0, 1)
+
+Tirage :
+agitation = max |x − base| parmi les plugins de type emotion
+T         = 0.6 × unpredictability × (1 + agitation)
+P(o)      = exp((score(o) − score_max) / T) / Σ exp((score − score_max) / T)
+r         = u01("decide:{seq}")
+```
+
+L’option choisie est la première, dans l’ordre fourni, dont la probabilité cumulée dépasse `r`. Les scores utilisent `x_vu`. Avec un réglage à 0, ces formules sont ignorées et le meilleur score gagne.
+
+- **L’humeur varie seule :** elle ondule lentement, par périodes de 6 heures. `x_vu` n’est jamais enregistré, donc l’oubli reste exact.
+- **L’émotion rend impulsif :** plus un cœur est agité, plus le tirage est ouvert.
+- **Tout se rejoue :** `seed` compte 32 octets aléatoires, créés avec le cœur et jamais montrés au modèle. Le journal garde `r` et les probabilités.
+- **Pas de deuxième chance :** la même question avec les mêmes options, reposée dans les 10 minutes sans nouvel événement, rend le même choix avec `reused: true`.
+- **Les choix graves ne sont pas tirés au sort :** avec `stakes: "high"`, le meilleur score gagne. Les options `blocked` sont retirées avant le tirage.
+- **Ce que voit le modèle :** `heart_state` et les envies utilisent aussi `x_vu`. Avec `stakes: "high"`, les scores en tiennent compte, mais rien n’est tiré au sort.
+- **Changement de réglages :** un nouveau profil ou un changement de plugins met fin au délai de 10 minutes. Répéter la question ne le prolonge pas.
+
+Valeurs de départ : 0.3 pour un compagnon, 0.6 pour un personnage de jeu, 0 pour un agent qui décide.
 
 ## 4. Brancher et débrancher une émotion
 
@@ -243,6 +279,51 @@ Chaque changement crée une nouvelle révision du registre. À chaque appel, le 
 
 Ces actions passent uniquement par la ligne de commande. Le modèle ne peut ni installer du code, ni modifier sa propre personnalité.
 
+### Vivre entre deux échanges
+
+Un cœur évolue même quand personne ne lui parle. Un besoin est un plugin de type `drive` avec une base haute : un événement l’apaise, puis il remonte tout seul grâce à la formule d’oubli. L’ennui, livré en option, en est le premier exemple :
+
+```toml
+api = 1
+id = "boredom"
+version = "1.0.0"
+name = "Ennui"
+kind = "drive"
+half_life_s = 28800
+
+[baseline]
+value = 0.80
+traits = { openness = 0.20 }
+
+[gain]
+traits = {}
+
+[appraisal]
+novelty = -0.90
+goal = -0.20
+
+[decision]
+novelty = 0.50
+effort = 0.10
+
+[expression]
+threshold = 0.60
+hint = "Cherche un sujet nouveau, sans se plaindre."
+
+[impulse]
+threshold = 0.65
+cooldown_s = 21600
+intent = "Proposer une activité nouvelle"
+```
+
+La section facultative `[impulse]` donne une envie au cœur quand l’intensité dépasse le seuil. L’application demande l’envie du moment, puis décide si elle l’affiche. Le moteur n’envoie jamais rien lui-même.
+
+- Si plusieurs envies sont prêtes, celle qui dépasse le plus son seuil gagne.
+- Une envie prise est notée dans le journal et ne revient pas avant `cooldown_s`, compris entre 3 600 et 31 536 000.
+- `intent` fait 100 caractères au maximum.
+- Les envies sont désactivées par défaut, avec `impulses = false` dans le profil.
+- Une envie ne reproche jamais son absence à l’utilisateur et ne le retient pas.
+
 ## 5. Stockage
 
 SQLite est le bon choix pour démarrer : un seul fichier, aucun serveur à installer, des transactions et une recherche plein texte intégrée.
@@ -264,7 +345,8 @@ Le code passe par un trait `Store`, pour qu’un second backend PostgreSQL puiss
 CREATE TABLE heart (
   id TEXT PRIMARY KEY, name TEXT NOT NULL,
   profile_json TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0,
-  created_ms INTEGER NOT NULL
+  created_ms INTEGER NOT NULL,
+  seed BLOB NOT NULL CHECK (length(seed) = 32)
 ) STRICT;
 
 CREATE TABLE plugin (
@@ -293,7 +375,7 @@ CREATE TABLE emotion_state (
 CREATE TABLE journal (
   heart_id TEXT NOT NULL REFERENCES heart(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('created','feel','decide','profile')),
+  kind TEXT NOT NULL CHECK (kind IN ('created','feel','decide','profile','impulse')),
   idempotency_key TEXT, request_sha256 TEXT,
   registry_revision INTEGER NOT NULL REFERENCES registry_log(revision),
   payload_json TEXT NOT NULL, result_json TEXT NOT NULL,
@@ -325,6 +407,8 @@ END;
 
 ### Règles
 
+Une base créée avant l’ajout de `seed` et du type `impulse` est convertie à la première ouverture, par une migration numérotée. Chaque cœur existant reçoit alors une graine aléatoire. Une version antérieure de heartai refuse ensuite cette base.
+
 À la création de la base, le moteur installe les cinq émotions de départ comme des plugins ordinaires et enregistre la révision 1 du registre.
 
 - **Connexion :** `journal_mode=WAL`, `foreign_keys=ON`, `synchronous=NORMAL`, `busy_timeout=5000`.
@@ -345,7 +429,7 @@ Le serveur suit la spécification MCP [2026-07-28](https://modelcontextprotocol.
 | --- | --- | --- |
 | `heart_state` | `heart_id` | Intensité et base de chaque émotion, deux émotions dominantes au plus, conseils de ton |
 | `heart_feel` | `heart_id`, `idempotency_key`, `summary`, `appraisal`, `remember` (facultatif) | Intensités avant et après, souvenir créé ou non, avertissements |
-| `heart_decide` | `heart_id`, `idempotency_key`, `question`, `options` | Recommandation, scores, écart, contributions par émotion |
+| `heart_decide` | `heart_id`, `idempotency_key`, `question`, `options`, `stakes` (facultatif) | Recommandation, scores, écart, contributions par émotion, probabilités et tirage |
 | `heart_recall` | `heart_id`, `query` (facultatif), `limit` (1 à 20, 5 par défaut) | Souvenirs avec date et saillance |
 
 - `heart_state` et `heart_recall` portent l’annotation `readOnlyHint: true`.
@@ -375,7 +459,7 @@ Les erreurs métier reviennent dans le résultat de l’outil avec `isError: tru
 ### Ligne de commande
 
 ```text
-heartai serve [--db CHEMIN]
+heartai serve [--db CHEMIN] [--http 127.0.0.1:7878 [--catalog FICHIER] [--allow-origin ORIGINE]]
 heartai heart create ID --name NOM --profile profil.toml
 heartai heart list | show ID | set-profile ID profil.toml | delete ID
 heartai plugin add DOSSIER | list | disable ID | enable ID
@@ -410,7 +494,7 @@ description: Consulte le cœur simulé (humeur, souvenirs, décisions) quand les
 
 1. En début de conversation, appelle heart_state. Appelle heart_recall si le passé compte.
 2. Quand un événement marquant arrive, appelle heart_feel une seule fois par message. Note les faits, pas l'effet que tu souhaites obtenir.
-3. Devant un vrai choix entre options acceptables, appelle heart_decide. Marque blocked toute option interdite, dangereuse ou contraire à la demande.
+3. Devant un vrai choix entre options acceptables, appelle heart_decide. Marque blocked toute option interdite, dangereuse ou contraire à la demande. Ne repose pas la question pour obtenir un autre résultat.
 4. Laisse l'humeur teinter le ton par petites touches. Ne récite jamais les chiffres sans qu'on te les demande.
 5. Tu restes responsable de la décision finale. Les règles de sécurité et les demandes de l'utilisateur passent avant la recommandation.
 6. L'humeur ne justifie jamais un mensonge, une manipulation, un chantage affectif ou un travail bâclé.
@@ -420,6 +504,52 @@ description: Consulte le cœur simulé (humeur, souvenirs, décisions) quand les
 ```
 
 La retenue demandée au point 4 est importante. Dans l’étude [Sentipolis](https://arxiv.org/html/2601.18027), un état émotionnel explicite a rendu GPT-4o-mini moins crédible, alors que les modèles plus capables y ont gagné.
+
+### Utiliser le cœur sans modèle ni MCP
+
+Le cœur ressent, choisit et se souvient sans aucun modèle d’IA. Le crate `heart-engine` est le point d’entrée unique : le serveur MCP, l’API HTTP et la ligne de commande passent tous par lui.
+
+| Accès | Pour qui |
+| --- | --- |
+| Bibliothèque Rust `heart-engine` | Un jeu ou une application en Rust |
+| API HTTP locale (`heart-http`, avec axum) | Tout autre langage ou moteur de jeu |
+| MCP | Un modèle qui sait appeler des outils |
+
+```plain
+POST /v1/hearts/{id}/feel       ressentir un événement
+POST /v1/hearts/{id}/decide     choisir entre des options
+GET  /v1/hearts/{id}/state      lire l'humeur
+GET  /v1/hearts/{id}/memories   chercher un souvenir
+POST /v1/hearts/{id}/impulse    prendre l'envie du moment, s'il y en a une
+```
+
+L’API n’écoute que sur `127.0.0.1`, exige un jeton dans l’en-tête `Authorization` et refuse les requêtes portant un en-tête `Origin` non autorisé.
+
+- **Avec MCP :** `--http` ajoute l’API au serveur MCP, dans le même processus. Le départ du client MCP arrête tout. Sans client MCP, l’API fonctionne seule.
+- **Jeton :** la variable `HEARTAI_HTTP_TOKEN` le fixe, avec 16 caractères au minimum. Sans elle, un jeton est créé à chaque lancement et affiché sur `stderr`.
+- **Pages web :** aucune origine n’est autorisée par défaut. `--allow-origin` en ajoute une.
+
+Sans modèle, il faut quand même noter les situations. Un catalogue les traduit en nombres, et l’application envoie un simple mot comme `discovery` :
+
+```toml
+[events]
+neutral   = {}
+gift      = { self_gain = 0.6, goal = 0.3, novelty = 0.3 }
+success   = { goal = 0.8, self_gain = 0.4 }
+failure   = { goal = -0.7 }
+danger    = { threat = 0.9, goal = -0.4 }
+insult    = { fairness = -0.7, goal = -0.3 }
+betrayal  = { fairness = -0.9, goal = -0.6 }
+discovery = { novelty = 0.9, goal = 0.5 }
+
+[actions]
+share   = { self_gain = 0.3, other_gain = 0.8, fairness = 0.6, effort = 0.1 }
+keep    = { self_gain = 0.9, other_gain = -0.4, fairness = -0.5, risk = 0.1 }
+explore = { self_gain = 0.5, novelty = 0.9, risk = 0.6, effort = 0.4 }
+stay    = { self_gain = 0.2, novelty = 0.1, risk = 0.05, effort = 0.1 }
+```
+
+Le catalogue livré est dans `catalog/default.toml`. Chaque application peut fournir le sien avec `--catalog`. Le journal garde les nombres utilisés, donc modifier le catalogue ne change pas le passé.
 
 ## 7. Exigences et tests d’acceptation
 
@@ -444,7 +574,7 @@ Le moteur ne peut pas vérifier que le modèle note honnêtement une situation. 
 | Alba, généreuse | 0.6 | 0.6 | 0.7 | 0.9 | 0.3 |
 | Rex, égoïste | 0.5 | 0.5 | 0.4 | 0.1 | 0.6 |
 
-Les valeurs attendues ci-dessous viennent d’une simulation des formules de la section 3. Tolérance : 0,0001.
+Les valeurs attendues ci-dessous viennent d’une simulation des formules de la section 3. Tolérance : 0,0001. Les tests 1 à 3 se font avec une surprise réglée à 0.
 
 ### Test 1 : deux personnalités, deux décisions
 
@@ -480,6 +610,30 @@ Rex, plus anxieux, reste prudent plus longtemps qu’Alba.
 3. Débrancher la tristesse. Elle disparaît des états et des contributions.
 4. La rebrancher 6 h après l’événement. Elle vaut 0.2630.
 
+### Test 4 : surprendre en restant soi-même
+
+Reprendre le choix du test 1 avec 10 000 tirages. Chaque cœur est à sa base, `seed` contient 32 octets à zéro, `seq` va de 1 à 10 000 et l’heure avance d’une heure par tirage depuis `t_ms` = 1767225600000.
+
+| Surprise | Alba partage | Rex partage |
+| --- | --- | --- |
+| 0 | 100 % | 0 % |
+| 0.3 | 99.94 % | 15.01 % |
+| 0.6 | 97.50 % | 29.20 % |
+| 1 | 89.80 % | 37.28 % |
+
+Au réglage 0.6 et à `t_ms` = 1767236400000, Rex obtient les scores 0.5155 et 0.8021, soit 31.09 % de chances de partager. Il partage au `seq` 2 (`r` = 0.0229) et garde tout au `seq` 1 (`r` = 0.6221).
+
+### Test 5 : s’ennuyer sans aucun modèle
+
+Plugin `boredom` actif, envies activées, surprise à 0 et aucun modèle connecté. Envoyer `discovery` à chaque cœur, à sa base.
+
+| Cœur | Juste après | 8 h après | 24 h après | Envie disponible après |
+| --- | --- | --- | --- | --- |
+| Alba | 0.0738 | 0.4469 | 0.7267 | 17.07 h |
+| Rex | 0.0720 | 0.4360 | 0.7090 | 18.23 h |
+
+Le test 1 donne les mêmes décisions par la bibliothèque Rust, par HTTP et par MCP, avec le plugin `boredom` désactivé.
+
 ### Autres tests obligatoires
 
 - **Propriétés (`proptest`) :** toute intensité reste entre 0 et 1, et un oubli de `a + b` secondes équivaut à un oubli de `a` puis de `b`.
@@ -501,6 +655,8 @@ Le prototype utilisable est prêt à la fin du lot 3. Chaque lot se termine quan
 | 4. Émotions à chaud | Commandes `plugin`, registre, révisions | Test 3 et rejeu complet |
 | 5. WebAssembly | Composants, limites, exemple de plugin | Tests des plugins hostiles |
 | 6. Service partagé (facultatif) | Transport HTTP avec authentification, backend PostgreSQL | À préciser si plusieurs machines doivent partager les cœurs |
+| 7. Imprévisibilité (dès le lot 4 fini) | Graine, humeur du moment, tirage, réglage par cœur | Test 4 et rejeu sans écart avec une surprise à 0.6 |
+| 8. Indépendance (dès le lot 4 fini) | API HTTP locale, catalogue, besoins et envies. Le crate heart-engine se crée dès le lot 2. | Test 5 réussi sans modèle connecté |
 
 ### Consignes pour l’agent développeur
 
@@ -515,6 +671,6 @@ Tu développes heartai en suivant ce cahier des charges.
 - À la fin du lot, donne les commandes lancées, leurs résultats et les écarts avec ce document.
 ```
 
-### Question ouverte
+### Licence
 
-- **Licence :** code ouvert ou privé ? À décider avant de publier le dépôt.
+Le code est ouvert, sous licence MIT.

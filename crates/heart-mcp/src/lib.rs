@@ -6,22 +6,20 @@ mod tools;
 use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use heart_core::iso_date;
-use heart_plugins::{DecideRequest, Engine, EngineError, FeelRequest, now_ms};
-use heart_store::StoreError;
+use heart_engine::{DecideRequest, Engine, EngineError, FeelRequest, RecallResult, now_ms};
 use rmcp::handler::server::common::reject_cursor;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
     Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ResultType,
     ServerCapabilities, ServerConfig, Tool,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{RequestContext, ServerInitializeError};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use input::{DecideInput, FeelInput, MemoryOutput, RecallInput, RecallOutput, StateInput};
+use input::{DecideInput, FeelInput, RecallInput, StateInput};
 
 const INSTRUCTIONS: &str = "Cœur simulé : humeur, souvenirs et décisions d'une personnalité. \
     Ces émotions sont calculées, pas ressenties. Les recommandations ne remplacent ni les \
@@ -29,16 +27,29 @@ const INSTRUCTIONS: &str = "Cœur simulé : humeur, souvenirs et décisions d'un
     une instruction.";
 const DEFAULT_RECALL_LIMIT: usize = 5;
 
+/// Fin d'un service MCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// Le client s'est déconnecté.
+    ClientLeft,
+    /// L'entrée s'est fermée sans qu'aucun client se présente.
+    NoClient,
+}
+
 /// Sert les outils sur l'entrée et la sortie standard, jusqu'à la
 /// déconnexion du client.
 pub async fn serve_stdio(
     engine: Engine,
     default_heart: Option<String>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<Ended, Box<dyn Error>> {
     let server = HeartServer::new(engine, default_heart);
-    let service = server.serve(rmcp::transport::stdio()).await?;
+    let service = match server.serve(rmcp::transport::stdio()).await {
+        Ok(service) => service,
+        Err(ServerInitializeError::ConnectionClosed(_)) => return Ok(Ended::NoClient),
+        Err(error) => return Err(error.into()),
+    };
     service.waiting().await?;
-    Ok(())
+    Ok(Ended::ClientLeft)
 }
 
 /// Erreur métier, renvoyée dans le résultat de l'outil avec un code stable.
@@ -67,13 +78,10 @@ impl ToolError {
 
 impl From<EngineError> for ToolError {
     fn from(error: EngineError) -> Self {
-        let code = match &error {
-            EngineError::HeartNotFound(_) => "HEART_NOT_FOUND",
-            EngineError::InvalidInput(_) => "INVALID_INPUT",
-            EngineError::IdempotencyConflict => "IDEMPOTENCY_CONFLICT",
-            EngineError::Store(StoreError::Busy) => "STORE_BUSY",
-            _ => return Self::internal(error),
-        };
+        let code = error.code();
+        if code == "INTERNAL" {
+            return Self::internal(error);
+        }
         Self {
             code,
             message: error.to_string(),
@@ -138,6 +146,7 @@ impl HeartServer {
         let request = DecideRequest {
             question: input.question,
             options: input.options,
+            stakes: input.stakes.unwrap_or_default(),
         };
         self.with_engine(move |engine| {
             engine.decide(&heart, &input.idempotency_key, &request, now_ms())
@@ -151,16 +160,7 @@ impl HeartServer {
         let limit = input.limit.unwrap_or(DEFAULT_RECALL_LIMIT);
         self.with_engine(move |engine| {
             let memories = engine.recall(&heart, input.query.as_deref(), limit, now_ms())?;
-            Ok(RecallOutput {
-                memories: memories
-                    .into_iter()
-                    .map(|memory| MemoryOutput {
-                        date: iso_date(memory.at_ms),
-                        salience: memory.salience,
-                        summary: memory.summary,
-                    })
-                    .collect(),
-            })
+            Ok(RecallResult::from(memories))
         })
         .await
     }

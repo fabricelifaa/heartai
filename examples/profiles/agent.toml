@@ -4,3 +4,6 @@ conscientiousness = 0.5
 extraversion = 0.5
 agreeableness = 0.5
 neuroticism = 0.5
+
+# Dose de surprise dans les choix, de 0 à 1
+unpredictability = 0.0

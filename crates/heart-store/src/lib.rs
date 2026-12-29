@@ -7,7 +7,7 @@ mod sqlite;
 
 use std::collections::BTreeMap;
 
-use heart_core::{EmotionState, Personality, States};
+use heart_core::{EmotionState, Profile, Seed, States};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,9 +33,12 @@ pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 pub struct Heart {
     pub id: String,
     pub name: String,
-    pub personality: Personality,
+    pub profile: Profile,
     pub last_seq: i64,
     pub created_ms: i64,
+    /// Absente des exports : elle permet de prévoir les choix du cœur.
+    #[serde(skip)]
+    pub seed: Seed,
 }
 
 /// Version publiée d'un plugin. Son contenu ne change jamais.
@@ -64,6 +67,7 @@ pub enum JournalKind {
     Feel,
     Decide,
     Profile,
+    Impulse,
 }
 
 impl JournalKind {
@@ -73,6 +77,7 @@ impl JournalKind {
             Self::Feel => "feel",
             Self::Decide => "decide",
             Self::Profile => "profile",
+            Self::Impulse => "impulse",
         }
     }
 }
@@ -170,10 +175,11 @@ pub trait StoreTx {
         &self,
         id: &str,
         name: &str,
-        personality: &Personality,
+        profile: &Profile,
+        seed: &Seed,
         now_ms: i64,
     ) -> Result<()>;
-    fn set_personality(&self, id: &str, personality: &Personality) -> Result<()>;
+    fn set_profile(&self, id: &str, profile: &Profile) -> Result<()>;
     /// Supprime le cœur et toutes ses données.
     fn delete_heart(&self, id: &str) -> Result<bool>;
 
@@ -186,6 +192,18 @@ pub trait StoreTx {
     /// Ajoute une entrée et renvoie son numéro.
     fn append(&self, heart_id: &str, entry: &NewEntry) -> Result<i64>;
     fn journal(&self, heart_id: &str) -> Result<Vec<JournalEntry>>;
+    /// Résultat d'une décision identique prise depuis `since_ms`. Une décision
+    /// antérieure au dernier événement, au dernier changement de profil ou à la
+    /// révision en cours ne compte pas, ni une décision elle-même réutilisée.
+    fn recent_decision(
+        &self,
+        heart_id: &str,
+        request_sha256: &str,
+        registry_revision: i64,
+        since_ms: i64,
+    ) -> Result<Option<Value>>;
+    /// Date de la dernière envie prise pour chaque émotion.
+    fn impulses_taken(&self, heart_id: &str) -> Result<BTreeMap<String, i64>>;
 
     // Souvenirs
     fn insert_memory(

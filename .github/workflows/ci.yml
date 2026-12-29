@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo test --locked --release -p heart-plugins --test engine -- --ignored --nocapture
+      - run: cargo test --locked --release -p heart-engine --test engine -- --ignored --nocapture
 
   example-plugin:
     runs-on: ubuntu-latest
@@ -43,4 +43,4 @@ jobs:
           cargo run --locked -p heart-plugins --example componentize -- \
             examples/emotions/trust/target/wasm32-unknown-unknown/release/trust.wasm \
             examples/emotions/trust/emotion.wasm
-          cargo test --locked -p heart-plugins --test engine the_example_component
+          cargo test --locked -p heart-engine --test engine the_example_component

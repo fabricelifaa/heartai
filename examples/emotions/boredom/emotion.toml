@@ -1,0 +1,31 @@
+# Exemple de besoin : l'ennui remonte tout seul et un événement nouveau l'apaise.
+api = 1
+id = "boredom"
+version = "1.0.0"
+name = "Ennui"
+kind = "drive"
+half_life_s = 28800
+
+[baseline]
+value = 0.80
+traits = { openness = 0.20 }
+
+[gain]
+traits = {}
+
+[appraisal]
+novelty = -0.90
+goal = -0.20
+
+[decision]
+novelty = 0.50
+effort = 0.10
+
+[expression]
+threshold = 0.60
+hint = "Cherche un sujet nouveau, sans se plaindre."
+
+[impulse]
+threshold = 0.65
+cooldown_s = 21600
+intent = "Proposer une activité nouvelle"

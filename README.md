@@ -1,8 +1,8 @@
 # heartai
 
-heartai donne à un modèle d'IA une personnalité stable et des émotions **simulées** qui influencent ses choix. C'est un moteur local en Rust, relié au modèle par un serveur MCP et un skill. Le modèle n'éprouve rien : le moteur calcule des nombres, de façon déterministe et explicable.
+heartai donne à un modèle d'IA une personnalité stable et des émotions **simulées** qui influencent ses choix. C'est un moteur local en Rust, relié au modèle par un serveur MCP et un skill. Il fonctionne aussi seul, dans un jeu ou une application. Le modèle n'éprouve rien : le moteur calcule des nombres, de façon rejouable et explicable.
 
-Le cahier des charges est dans [Cahier des charges technique le cœur IA.md](<Cahier des charges technique le cœur IA.md>).
+Le cahier des charges est dans [docs/cahier-des-charges.md](docs/cahier-des-charges.md).
 
 ## Démarrer
 
@@ -32,10 +32,47 @@ Avec Claude Code : `claude mcp add heartai --env HEARTAI_HEART=rex -- heartai se
 
 Le skill à donner au modèle est dans `skills/heartai/`. Pour Claude Code, copier ce dossier dans `~/.claude/skills/`.
 
+## Sans modèle d'IA
+
+Le cœur ressent, choisit et se souvient aussi pour un jeu ou une application, sans modèle ni MCP. L'API HTTP écoute uniquement sur `127.0.0.1` :
+
+```sh
+HEARTAI_HTTP_TOKEN=un-jeton-assez-long heartai serve --http 127.0.0.1:7878
+
+curl -H "Authorization: Bearer un-jeton-assez-long" -H "Content-Type: application/json" \
+  -d '{"idempotency_key": "tour-1", "event": "discovery"}' \
+  http://127.0.0.1:7878/v1/hearts/rex/feel
+```
+
+Sans `HEARTAI_HTTP_TOKEN`, un jeton est créé à chaque lancement et affiché sur la sortie d'erreur.
+
+`--http` ajoute l'API au serveur MCP, dans le même processus : un modèle et un jeu peuvent partager le même cœur. Pour cela, ajouter `"--http", "127.0.0.1:7878"` aux `args` du client MCP et `HEARTAI_HTTP_TOKEN` à son `env`. Quand ce client se déconnecte, tout s'arrête. Sans client MCP, l'API fonctionne seule. Un port ne sert qu'à un processus : si le client MCP ouvre plusieurs sessions à la fois, lancer plutôt l'API à part, sur la même base.
+
+| Route | Corps ou paramètres |
+| --- | --- |
+| `POST /v1/hearts/{id}/feel` | `idempotency_key`, puis `event` (un mot du catalogue) ou `appraisal` avec `summary` ; `remember` facultatif |
+| `POST /v1/hearts/{id}/decide` | `idempotency_key`, `question`, `options` (chacune avec `action`, un mot du catalogue, ou `id` et `features`) ; `stakes` facultatif |
+| `GET /v1/hearts/{id}/state` | |
+| `GET /v1/hearts/{id}/memories` | `query` et `limit`, facultatifs |
+| `POST /v1/hearts/{id}/impulse` | Prend l'envie du moment. Réponse `{"impulse": null}` s'il n'y en a pas |
+
+Les mots viennent de [catalog/default.toml](catalog/default.toml). `--catalog FICHIER` le remplace par celui de l'application. Une page web n'a accès à l'API que si son adresse est donnée avec `--allow-origin`.
+
+Un programme Rust peut utiliser directement le crate `heart-engine`, dont la documentation contient un exemple.
+
+## Réglages d'un cœur
+
+Le fichier de profil contient les cinq traits et deux réglages facultatifs :
+
+- `unpredictability`, de 0 (par défaut) à 1 : dose la surprise. Le choix est tiré au sort, et les options préférées ont plus de chances de sortir. Un choix marqué `stakes: "high"` n'est jamais tiré au sort. La même question, reposée dans les 10 minutes sans nouvel événement, rend le même choix.
+- `impulses`, `false` par défaut : autorise les envies, comme celle du plugin `examples/emotions/boredom` quand l'ennui monte.
+
+Le hasard se rejoue : `heartai replay` retrouve chaque tirage.
+
 ## Commandes
 
 ```text
-heartai serve
+heartai serve [--http 127.0.0.1:7878 [--catalog FICHIER] [--allow-origin ORIGINE]]
 heartai heart create ID --name NOM --profile profil.toml
 heartai heart list | show ID | set-profile ID profil.toml | delete ID
 heartai plugin add DOSSIER | list | disable ID | enable ID
@@ -76,10 +113,12 @@ Une version publiée ne change jamais : modifier un plugin demande un nouveau nu
 
 | Crate | Rôle |
 | --- | --- |
-| `heart-core` | Calcul pur : émotions, oubli, décision. Ni disque, ni réseau, ni horloge |
+| `heart-core` | Calcul pur : émotions, oubli, décision, tirage, envies. Ni disque, ni réseau, ni horloge |
 | `heart-store` | Trait `Store` et backend SQLite |
-| `heart-plugins` | Chargement des plugins, isolation WebAssembly, et `Engine`, qui relie calcul et stockage |
+| `heart-plugins` | Lecture et vérification des plugins, isolation WebAssembly |
+| `heart-engine` | Point d'entrée unique, qui relie calcul, plugins et stockage. Utilisable comme bibliothèque |
 | `heart-mcp` | Serveur MCP et ses quatre outils |
+| `heart-http` | API HTTP locale |
 | `heart-cli` | Binaire `heartai` |
 
 Les cinq émotions de départ sont dans `emotions/`, au même format que les autres.
@@ -90,7 +129,7 @@ Les cinq émotions de départ sont dans `emotions/`, au même format que les aut
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo test --release -p heart-plugins --test engine -- --ignored --nocapture   # vitesse
+cargo test --release -p heart-engine --test engine -- --ignored --nocapture   # vitesse
 ```
 
 ## Contribuer

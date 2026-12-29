@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Appraisal, Context, Emotion, EmotionDef, EmotionKind, Personality, Registry, Trait};
+use crate::{
+    Appraisal, Context, Emotion, EmotionDef, EmotionKind, Personality, Profile, Registry, Seed,
+    Trait,
+};
 
 /// État enregistré d'une émotion.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -48,6 +51,8 @@ pub struct EmotionView {
     pub id: String,
     pub name: String,
     pub kind: EmotionKind,
+    /// Intensité vue en ce moment, avec la petite variation d'humeur d'un cœur
+    /// imprévisible.
     pub intensity: f64,
     /// Valeur vers laquelle l'intensité revient avec le temps.
     pub baseline: f64,
@@ -85,7 +90,7 @@ pub fn decay(base: f64, x0: f64, half_life_s: u64, elapsed_ms: i64) -> f64 {
 }
 
 /// Base et intensité d'une émotion à l'instant `now_ms`.
-pub(crate) fn current(
+fn current(
     emotion: &Emotion,
     personality: &Personality,
     states: &States,
@@ -101,6 +106,42 @@ pub(crate) fn current(
         )
     });
     (base, intensity)
+}
+
+/// Un cœur à un instant donné, avec tout ce qu'il faut pour le lire.
+#[derive(Clone, Copy)]
+pub struct Moment<'a> {
+    pub registry: &'a Registry,
+    pub profile: &'a Profile,
+    pub seed: &'a Seed,
+    pub states: &'a States,
+    pub now_ms: i64,
+}
+
+pub(crate) struct Reading {
+    pub base: f64,
+    /// Intensité calculée, la seule à être enregistrée.
+    pub intensity: f64,
+    /// Intensité avec l'humeur du moment.
+    pub seen: f64,
+}
+
+impl Moment<'_> {
+    pub(crate) fn read(&self, emotion: &Emotion) -> Reading {
+        let personality = &self.profile.personality;
+        let (base, intensity) = current(emotion, personality, self.states, self.now_ms);
+        let seen = self.seed.seen(
+            &emotion.def.id,
+            intensity,
+            self.profile.unpredictability,
+            self.now_ms,
+        );
+        Reading {
+            base,
+            intensity,
+            seen,
+        }
+    }
 }
 
 fn delta(emotion: &Emotion, context: &Context) -> Result<f64, String> {
@@ -174,12 +215,16 @@ pub fn feel(
     outcome
 }
 
-/// Humeur à l'instant `now_ms`. Une lecture ne modifie rien.
-pub fn mood(registry: &Registry, personality: &Personality, states: &States, now_ms: i64) -> Mood {
+/// Humeur du moment. Une lecture ne modifie rien.
+pub fn mood(moment: &Moment<'_>) -> Mood {
     let mut emotions = Vec::new();
     let mut above = Vec::new();
-    for emotion in registry.emotions() {
-        let (baseline, intensity) = current(emotion, personality, states, now_ms);
+    for emotion in moment.registry.emotions() {
+        let Reading {
+            base: baseline,
+            seen: intensity,
+            ..
+        } = moment.read(emotion);
         let excess = intensity - emotion.def.expression.threshold;
         if excess > 0.0 {
             above.push((excess, &emotion.def));

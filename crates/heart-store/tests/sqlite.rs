@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use heart_core::{EmotionState, Personality};
+use heart_core::{EmotionState, Personality, Profile, Seed};
 use heart_store::{JournalKind, NewEntry, PluginRecord, SqliteStore, Store, StoreError, StoreTx};
 use serde_json::json;
 
@@ -17,6 +17,12 @@ fn seed(id: &str) -> PluginRecord {
 fn open(dir: &tempfile::TempDir) -> SqliteStore {
     let seeds = [seed("fear"), seed("joy")];
     SqliteStore::open(&dir.path().join("heart.db"), &seeds, 1).unwrap()
+}
+
+fn add_alba(tx: &impl StoreTx) {
+    let profile = Profile::from(Personality::NEUTRAL);
+    tx.insert_heart("alba", "Alba", &profile, &Seed([7; 32]), 1)
+        .unwrap();
 }
 
 fn feel_entry(summary: &str) -> NewEntry {
@@ -72,8 +78,7 @@ fn an_uncommitted_transaction_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir);
     let tx = store.write().unwrap();
-    tx.insert_heart("alba", "Alba", &Personality::NEUTRAL, 1)
-        .unwrap();
+    add_alba(&tx);
     drop(tx);
     assert_eq!(store.read().unwrap().heart("alba").unwrap(), None);
 }
@@ -83,8 +88,7 @@ fn deleting_a_memory_erases_its_text_from_every_file() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir);
     let tx = store.write().unwrap();
-    tx.insert_heart("alba", "Alba", &Personality::NEUTRAL, 1)
-        .unwrap();
+    add_alba(&tx);
     for summary in ["Motsecret partagé", "Souvenir ordinaire"] {
         let seq = tx.append("alba", &feel_entry(summary)).unwrap();
         tx.insert_memory("alba", seq, summary, 0.5, 5).unwrap();
@@ -119,8 +123,7 @@ fn deleting_a_heart_removes_all_its_data() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir);
     let tx = store.write().unwrap();
-    tx.insert_heart("alba", "Alba", &Personality::NEUTRAL, 1)
-        .unwrap();
+    add_alba(&tx);
     let state = EmotionState {
         intensity: 0.5,
         updated_ms: 5,
@@ -143,8 +146,7 @@ fn search_ignores_accents_and_fts_syntax() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir);
     let tx = store.write().unwrap();
-    tx.insert_heart("alba", "Alba", &Personality::NEUTRAL, 1)
-        .unwrap();
+    add_alba(&tx);
     let seq = tx.append("alba", &feel_entry("x")).unwrap();
     tx.insert_memory("alba", seq, "Un été à la forêt", 0.5, 5)
         .unwrap();
@@ -174,11 +176,60 @@ fn only_the_owner_can_read_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir);
     let tx = store.write().unwrap();
-    tx.insert_heart("alba", "Alba", &Personality::NEUTRAL, 1)
-        .unwrap();
+    add_alba(&tx);
     tx.commit().unwrap();
     for file in std::fs::read_dir(dir.path()).unwrap() {
         let mode = file.unwrap().metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0);
+    }
+}
+
+#[test]
+fn a_first_version_database_is_upgraded_without_losing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("heart.db");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../migrations/0001_init.sql"))
+        .unwrap();
+    old.execute_batch(
+        r#"INSERT INTO plugin VALUES ('joy', '1.0.0', 'api = 1', NULL, '00', 1, 1);
+        INSERT INTO registry_log VALUES (1, '{"joy":"1.0.0"}', 1);
+        INSERT INTO heart SELECT value, 'Nom', '{"openness":0.6,"conscientiousness":0.5,
+          "extraversion":0.5,"agreeableness":0.5,"neuroticism":0.5}', 2, 1
+          FROM json_each('["alba","rex"]');
+        INSERT INTO emotion_state VALUES ('alba', 'joy', 0.4, 5);
+        INSERT INTO journal VALUES
+          ('alba', 1, 'created', NULL, NULL, 1, '{}', '{}', 1),
+          ('alba', 2, 'feel', 'k', 'ab', 1, '{"summary":"Un orage"}', '{}', 5);
+        INSERT INTO memory VALUES (1, 'alba', 2, 'Un orage', 0.5, 5);
+        PRAGMA user_version = 1;"#,
+    )
+    .unwrap();
+    drop(old);
+
+    let mut store = open(&dir);
+    let tx = store.write().unwrap();
+    assert_eq!(tx.revision().unwrap(), 1, "rien n'est réinstallé");
+    let alba = tx.heart("alba").unwrap().unwrap();
+    assert_eq!((alba.last_seq, alba.created_ms), (2, 1));
+    assert_eq!(alba.profile.personality.openness, 0.6);
+    assert_eq!(alba.profile.unpredictability, 0.0);
+    assert!(!alba.profile.impulses);
+    assert_ne!(alba.seed, Seed([0; 32]));
+    assert_ne!(alba.seed, tx.heart("rex").unwrap().unwrap().seed);
+    assert_eq!(tx.journal("alba").unwrap().len(), 2);
+    assert!(tx.recorded("alba", "k").unwrap().is_some());
+    assert_eq!(tx.states("alba").unwrap()["joy"].intensity, 0.4);
+    assert_eq!(tx.find_memories("alba", &["orage"]).unwrap().len(), 1);
+    let impulse = NewEntry {
+        kind: JournalKind::Impulse,
+        ..feel_entry("x")
+    };
+    assert_eq!(tx.append("alba", &impulse).unwrap(), 3);
+    // Les liens entre les tables sont toujours actifs.
+    assert!(tx.delete_heart("alba").unwrap());
+    tx.commit().unwrap();
+    for table in ["emotion_state", "journal", "memory"] {
+        assert_eq!(count(&dir, &format!("SELECT count(*) FROM {table}")), 0);
     }
 }

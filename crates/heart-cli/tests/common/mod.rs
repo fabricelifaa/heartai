@@ -41,15 +41,28 @@ impl Home {
         }
     }
 
-    /// Base contenant Alba et Rex.
+    /// Base contenant Alba et Rex, sans surprise pour que les valeurs soient
+    /// celles du cahier des charges.
     pub fn new() -> Self {
+        Self::with_settings("unpredictability = 0.0")
+    }
+
+    /// Alba et Rex avec ces réglages à la place de ceux de leur profil d'exemple.
+    pub fn with_settings(settings: &str) -> Self {
         let home = Self::empty();
         for (id, name, profile) in [
             ("alba", "Alba", "companion"),
             ("rex", "Rex", "game-character"),
         ] {
-            let profile = repo(&format!("examples/profiles/{profile}.toml"));
-            let profile = profile.to_str().unwrap();
+            let source = repo(&format!("examples/profiles/{profile}.toml"));
+            let source = std::fs::read_to_string(source).unwrap();
+            let traits = source
+                .lines()
+                .filter(|l| !l.starts_with("unpredictability"));
+            let text = traits.chain([settings]).collect::<Vec<_>>().join("\n");
+            let path = home.path("profil-de-test.toml");
+            std::fs::write(&path, text).unwrap();
+            let profile = path.to_str().unwrap();
             home.ok(&["heart", "create", id, "--name", name, "--profile", profile]);
         }
         home
@@ -98,8 +111,19 @@ impl Home {
         envs: &[(&str, &str)],
         stderr: Stdio,
     ) -> Client {
+        self.connect_args(mode, &[], envs, stderr).await
+    }
+
+    /// Lance `heartai serve` avec ces arguments et s'y connecte.
+    pub async fn connect_args(
+        &self,
+        mode: ClientLifecycleMode,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        stderr: Stdio,
+    ) -> Client {
         let mut command = self.command();
-        command.arg("serve").envs(envs.iter().copied());
+        command.arg("serve").args(args).envs(envs.iter().copied());
         let (process, _) = TokioChildProcess::builder(tokio::process::Command::from(command))
             .stderr(stderr)
             .spawn()

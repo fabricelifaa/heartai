@@ -1,0 +1,18 @@
+# Catalogue livré avec heartai : traduit un mot en notes, pour une application
+# qui n'a pas de modèle d'IA pour juger la situation.
+
+[events]
+neutral   = {}
+gift      = { self_gain = 0.6, goal = 0.3, novelty = 0.3 }
+success   = { goal = 0.8, self_gain = 0.4 }
+failure   = { goal = -0.7 }
+danger    = { threat = 0.9, goal = -0.4 }
+insult    = { fairness = -0.7, goal = -0.3 }
+betrayal  = { fairness = -0.9, goal = -0.6 }
+discovery = { novelty = 0.9, goal = 0.5 }
+
+[actions]
+share   = { self_gain = 0.3, other_gain = 0.8, fairness = 0.6, effort = 0.1 }
+keep    = { self_gain = 0.9, other_gain = -0.4, fairness = -0.5, risk = 0.1 }
+explore = { self_gain = 0.5, novelty = 0.9, risk = 0.6, effort = 0.4 }
+stay    = { self_gain = 0.2, novelty = 0.1, risk = 0.05, effort = 0.1 }

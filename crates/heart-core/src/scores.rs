@@ -93,6 +93,83 @@ impl Personality {
     }
 }
 
+/// Réglages d'un cœur, tels qu'écrits dans un fichier de profil : les cinq traits
+/// et les deux réglages facultatifs, au même niveau.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "FlatProfile", into = "FlatProfile")]
+pub struct Profile {
+    pub personality: Personality,
+    /// Dose de surprise, de 0 (aucune) à 1.
+    pub unpredictability: f64,
+    /// Autorise les envies.
+    pub impulses: bool,
+}
+
+impl Profile {
+    pub fn validate(&self) -> Result<(), Invalid> {
+        self.personality.validate()?;
+        check_range("unpredictability", self.unpredictability, 0.0, 1.0)
+    }
+}
+
+impl From<Personality> for Profile {
+    /// Profil sans surprise ni envie.
+    fn from(personality: Personality) -> Self {
+        Self {
+            personality,
+            unpredictability: 0.0,
+            impulses: false,
+        }
+    }
+}
+
+/// Forme écrite d'un profil. `serde(flatten)` ne permettrait pas de refuser
+/// une clé inconnue.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FlatProfile {
+    openness: f64,
+    conscientiousness: f64,
+    extraversion: f64,
+    agreeableness: f64,
+    neuroticism: f64,
+    #[serde(default)]
+    unpredictability: f64,
+    #[serde(default)]
+    impulses: bool,
+}
+
+impl From<FlatProfile> for Profile {
+    fn from(flat: FlatProfile) -> Self {
+        Self {
+            personality: Personality {
+                openness: flat.openness,
+                conscientiousness: flat.conscientiousness,
+                extraversion: flat.extraversion,
+                agreeableness: flat.agreeableness,
+                neuroticism: flat.neuroticism,
+            },
+            unpredictability: flat.unpredictability,
+            impulses: flat.impulses,
+        }
+    }
+}
+
+impl From<Profile> for FlatProfile {
+    fn from(profile: Profile) -> Self {
+        let p = profile.personality;
+        Self {
+            openness: p.openness,
+            conscientiousness: p.conscientiousness,
+            extraversion: p.extraversion,
+            agreeableness: p.agreeableness,
+            neuroticism: p.neuroticism,
+            unpredictability: profile.unpredictability,
+            impulses: profile.impulses,
+        }
+    }
+}
+
 /// Notes données à un événement. Un critère absent vaut 0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]

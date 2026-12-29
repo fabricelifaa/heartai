@@ -3,12 +3,13 @@
 use std::error::Error;
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Write as _};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use heart_core::{Personality, iso_date};
-use heart_plugins::{Applied, Engine, now_ms, read_folder};
+use clap::{Args, Parser, Subcommand};
+use heart_engine::{Applied, Catalog, Engine, Profile, hex, iso_date, now_ms, read_folder};
+use heart_mcp::Ended;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -26,10 +27,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Lance le serveur MCP sur l'entrée et la sortie standard.
+    /// Lance le serveur MCP sur l'entrée et la sortie standard, et l'API HTTP avec --http.
     ///
-    /// La variable HEARTAI_HEART choisit le cœur par défaut.
-    Serve,
+    /// La variable HEARTAI_HEART choisit le cœur par défaut du serveur MCP.
+    /// HEARTAI_HTTP_TOKEN fixe le jeton de l'API ; sans elle, un jeton est créé
+    /// à chaque lancement et affiché sur la sortie d'erreur.
+    Serve(ServeArgs),
     /// Gère les cœurs.
     #[command(subcommand)]
     Heart(HeartCommand),
@@ -45,6 +48,19 @@ enum Command {
     Replay { id: String },
 }
 
+#[derive(Args)]
+struct ServeArgs {
+    /// Ajoute l'API HTTP au serveur MCP, par exemple sur 127.0.0.1:7878.
+    #[arg(long, value_name = "ADRESSE")]
+    http: Option<SocketAddr>,
+    /// Catalogue TOML de l'application, à la place de celui livré.
+    #[arg(long, value_name = "FICHIER", requires = "http")]
+    catalog: Option<PathBuf>,
+    /// Page web autorisée à appeler l'API, par exemple http://localhost:3000.
+    #[arg(long, value_name = "ORIGINE", requires = "http")]
+    allow_origin: Vec<String>,
+}
+
 #[derive(Subcommand)]
 enum HeartCommand {
     /// Crée un cœur.
@@ -52,7 +68,7 @@ enum HeartCommand {
         id: String,
         #[arg(long, value_name = "NOM")]
         name: String,
-        /// Fichier TOML contenant les cinq traits.
+        /// Fichier TOML contenant les cinq traits et les réglages facultatifs.
         #[arg(long, value_name = "FICHIER")]
         profile: PathBuf,
     },
@@ -60,7 +76,7 @@ enum HeartCommand {
     List,
     /// Affiche la personnalité et l'humeur d'un cœur.
     Show { id: String },
-    /// Remplace la personnalité d'un cœur.
+    /// Remplace la personnalité et les réglages d'un cœur.
     SetProfile { id: String, profile: PathBuf },
     /// Supprime un cœur et toutes ses données, définitivement.
     Delete { id: String },
@@ -102,7 +118,8 @@ fn main() -> ExitCode {
 fn init_logs() {
     let filter = Targets::new()
         .with_default(LevelFilter::WARN)
-        .with_target("heart_mcp", LevelFilter::INFO);
+        .with_target("heart_mcp", LevelFilter::INFO)
+        .with_target("heart_http", LevelFilter::INFO);
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
@@ -122,8 +139,8 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         .map_err(|error| format!("ouverture de {} : {error}", path.display()))?;
     let mut code = ExitCode::SUCCESS;
     let output = match cli.command {
-        Command::Serve => {
-            serve(engine)?;
+        Command::Serve(args) => {
+            serve(engine, &path, args)?;
             String::new()
         }
         Command::Heart(command) => heart(&mut engine, command)?,
@@ -157,23 +174,86 @@ fn default_database() -> Result<PathBuf, Box<dyn Error>> {
     Ok(folder.join("heartai.db"))
 }
 
-fn serve(engine: Engine) -> Result<(), Box<dyn Error>> {
-    let default_heart = std::env::var("HEARTAI_HEART")
-        .ok()
-        .filter(|id| !id.is_empty());
+fn serve(engine: Engine, path: &Path, args: ServeArgs) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let result = runtime.block_on(heart_mcp::serve_stdio(engine, default_heart));
+    let mcp = heart_mcp::serve_stdio(engine, variable("HEARTAI_HEART"));
+    let result = match args.http {
+        Some(address) => {
+            let settings = http_settings(args.catalog.as_deref(), args.allow_origin)?;
+            // Chaque service a sa connexion : ils se partagent la base comme le
+            // feraient deux processus.
+            let engine = Engine::open(path, now_ms())?;
+            let ready = |address| eprintln!("API HTTP : http://{address}/v1");
+            let http = heart_http::serve(engine, address, settings, ready);
+            runtime.block_on(serve_both(mcp, http))
+        }
+        None => runtime.block_on(mcp).and_then(|ended| match ended {
+            Ended::ClientLeft => Ok(()),
+            Ended::NoClient => Err("aucun client MCP sur l'entrée standard".into()),
+        }),
+    };
     // Une lecture de `stdin` en attente ne doit pas retenir l'arrêt.
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
     result
 }
 
-fn read_profile(path: &Path) -> Result<Personality, Box<dyn Error>> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| format!("lecture de {} : {error}", path.display()))?;
+/// Sert MCP et HTTP ensemble. Le départ du client MCP, qui a lancé ce processus,
+/// arrête tout. Sans client MCP, par exemple pour un jeu, l'API reste seule.
+async fn serve_both(
+    mcp: impl Future<Output = Result<Ended, Box<dyn Error>>>,
+    http: impl Future<Output = Result<(), Box<dyn Error>>>,
+) -> Result<(), Box<dyn Error>> {
+    tokio::pin!(http);
+    tokio::select! {
+        result = &mut http => result,
+        ended = mcp => match ended? {
+            Ended::ClientLeft => Ok(()),
+            Ended::NoClient => http.await,
+        },
+    }
+}
+
+/// Variable d'environnement, si elle n'est pas vide.
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn http_settings(
+    catalog: Option<&Path>,
+    allowed_origins: Vec<String>,
+) -> Result<heart_http::Settings, Box<dyn Error>> {
+    let catalog = match catalog {
+        Some(path) => Catalog::parse(&read_text(path)?)
+            .map_err(|error| format!("{} : {error}", path.display()))?,
+        None => Catalog::builtin()?,
+    };
+    let token = match variable("HEARTAI_HTTP_TOKEN") {
+        Some(token) => token,
+        None => {
+            let mut bytes = [0; 32];
+            getrandom::fill(&mut bytes)?;
+            let token = hex(&bytes);
+            eprintln!("Jeton de ce lancement : {token}");
+            token
+        }
+    };
+    Ok(heart_http::Settings {
+        token,
+        catalog,
+        allowed_origins,
+    })
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("lecture de {} : {error}", path.display()))
+}
+
+fn read_profile(path: &Path) -> Result<Profile, Box<dyn Error>> {
+    let text = read_text(path)?;
     Ok(toml::from_str(&text).map_err(|error| format!("{} : {error}", path.display()))?)
 }
 
@@ -194,7 +274,7 @@ fn heart(engine: &mut Engine, command: HeartCommand) -> Result<String, Box<dyn E
         HeartCommand::Show { id } => {
             let heart = engine.heart(&id)?;
             let mood = engine.state(&id, now)?;
-            let p = heart.personality;
+            let p = heart.profile.personality;
             writeln!(out, "{} ({})\n\nPersonnalité", heart.name, heart.id)?;
             for (name, value) in [
                 ("openness", p.openness),
@@ -205,6 +285,11 @@ fn heart(engine: &mut Engine, command: HeartCommand) -> Result<String, Box<dyn E
             ] {
                 writeln!(out, "  {name:<20} {value:.2}")?;
             }
+            let surprise = heart.profile.unpredictability;
+            let impulses = if heart.profile.impulses { "oui" } else { "non" };
+            writeln!(out, "\nRéglages")?;
+            writeln!(out, "  {:<20} {surprise:.2}", "unpredictability")?;
+            writeln!(out, "  {:<20} {impulses}", "impulses")?;
             writeln!(out, "\nHumeur simulée")?;
             for emotion in mood.emotions {
                 writeln!(
@@ -218,8 +303,8 @@ fn heart(engine: &mut Engine, command: HeartCommand) -> Result<String, Box<dyn E
             }
         }
         HeartCommand::SetProfile { id, profile } => {
-            engine.set_personality(&id, &read_profile(&profile)?, now)?;
-            writeln!(out, "Personnalité de {id} remplacée.")?;
+            engine.set_profile(&id, &read_profile(&profile)?, now)?;
+            writeln!(out, "Profil de {id} remplacé.")?;
         }
         HeartCommand::Delete { id } => {
             engine.delete_heart(&id)?;

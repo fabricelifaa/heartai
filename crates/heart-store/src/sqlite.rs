@@ -5,7 +5,7 @@ use std::fs::OpenOptions;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use heart_core::{EmotionState, Personality, States};
+use heart_core::{EmotionState, Profile, Seed, States};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior, params,
 };
@@ -18,7 +18,10 @@ use crate::{
 };
 
 /// Migrations dans l'ordre. `PRAGMA user_version` compte celles déjà appliquées.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_surprise_et_envies.sql"),
+];
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -43,12 +46,15 @@ impl SqliteStore {
         let connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         enable_wal(&connection)?;
-        connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         // Un texte effacé ne doit pas rester lisible dans les pages libres.
         connection.pragma_update(None, "secure_delete", true)?;
+        // Une migration peut remplacer une table citée par d'autres. Ce réglage
+        // est sans effet dans une transaction : il se fait donc ici.
+        connection.pragma_update(None, "foreign_keys", false)?;
         let mut store = Self { connection };
         store.migrate(seeds, now_ms)?;
+        store.connection.pragma_update(None, "foreign_keys", true)?;
         Ok(store)
     }
 
@@ -265,7 +271,7 @@ impl StoreTx for SqliteTx<'_> {
     fn heart(&self, id: &str) -> Result<Option<Heart>> {
         self.0
             .prepare_cached(
-                "SELECT id, name, profile_json, last_seq, created_ms FROM heart WHERE id = ?1",
+                "SELECT id, name, profile_json, last_seq, created_ms, seed FROM heart WHERE id = ?1",
             )?
             .query_row([id], heart_row)
             .optional()?
@@ -274,7 +280,7 @@ impl StoreTx for SqliteTx<'_> {
 
     fn hearts(&self) -> Result<Vec<Heart>> {
         let mut statement = self.0.prepare_cached(
-            "SELECT id, name, profile_json, last_seq, created_ms FROM heart ORDER BY id",
+            "SELECT id, name, profile_json, last_seq, created_ms, seed FROM heart ORDER BY id",
         )?;
         let rows = statement.query_map([], heart_row)?;
         rows.map(|row| row?).collect()
@@ -284,20 +290,22 @@ impl StoreTx for SqliteTx<'_> {
         &self,
         id: &str,
         name: &str,
-        personality: &Personality,
+        profile: &Profile,
+        seed: &Seed,
         now_ms: i64,
     ) -> Result<()> {
         self.0.execute(
-            "INSERT INTO heart (id, name, profile_json, created_ms) VALUES (?1, ?2, ?3, ?4)",
-            params![id, name, to_json(personality)?, now_ms],
+            "INSERT INTO heart (id, name, profile_json, created_ms, seed)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, name, to_json(profile)?, now_ms, seed.0],
         )?;
         Ok(())
     }
 
-    fn set_personality(&self, id: &str, personality: &Personality) -> Result<()> {
+    fn set_profile(&self, id: &str, profile: &Profile) -> Result<()> {
         self.0.execute(
             "UPDATE heart SET profile_json = ?2 WHERE id = ?1",
-            params![id, to_json(personality)?],
+            params![id, to_json(profile)?],
         )?;
         Ok(())
     }
@@ -413,6 +421,62 @@ impl StoreTx for SqliteTx<'_> {
         Ok(entries)
     }
 
+    fn recent_decision(
+        &self,
+        heart_id: &str,
+        request_sha256: &str,
+        registry_revision: i64,
+        since_ms: i64,
+    ) -> Result<Option<Value>> {
+        // La date et le résultat sont rangés après de longs textes : ils ne sont
+        // lus que si besoin, et la date de temps en temps pour borner la recherche.
+        const DATE_CHECK_EVERY: usize = 64;
+        let mut statement = self.0.prepare_cached(
+            "SELECT seq, kind, request_sha256, registry_revision
+             FROM journal WHERE heart_id = ?1 ORDER BY seq DESC",
+        )?;
+        let mut details = self.0.prepare_cached(
+            "SELECT at_ms, result_json FROM journal WHERE heart_id = ?1 AND seq = ?2",
+        )?;
+        let mut rows = statement.query([heart_id])?;
+        let mut visited = 0;
+        while let Some(row) = rows.next()? {
+            visited += 1;
+            match journal_kind(row.get_ref(1)?.as_str().ok()) {
+                Some(JournalKind::Decide | JournalKind::Impulse) => {}
+                _ => break,
+            }
+            let same = row.get_ref(2)?.as_str().ok() == Some(request_sha256)
+                && row.get::<_, i64>(3)? == registry_revision;
+            if !same && visited % DATE_CHECK_EVERY != 0 {
+                continue;
+            }
+            let seq: i64 = row.get(0)?;
+            let (at_ms, json): (i64, String) =
+                details.query_row(params![heart_id, seq], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            if at_ms < since_ms {
+                break;
+            }
+            if same {
+                let result: Value = from_json(&json, || "résultat du journal".into())?;
+                // Sinon, répéter la question prolongerait le délai sans fin.
+                if result["reused"] != true {
+                    return Ok(Some(result));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn impulses_taken(&self, heart_id: &str) -> Result<BTreeMap<String, i64>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT json_extract(result_json, '$.emotion') AS emotion, max(at_ms)
+             FROM journal WHERE heart_id = ?1 AND kind = 'impulse' GROUP BY emotion",
+        )?;
+        let rows = statement.query_map([heart_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn insert_memory(
         &self,
         heart_id: &str,
@@ -523,20 +587,22 @@ fn heart_row(row: &Row<'_>) -> rusqlite::Result<Result<Heart>> {
     let id: String = row.get(0)?;
     let profile: String = row.get(2)?;
     let (name, last_seq, created_ms) = (row.get(1)?, row.get(3)?, row.get(4)?);
+    let seed = Seed(row.get(5)?);
     Ok(
-        from_json(&profile, || format!("profil de {id}")).map(|personality| Heart {
+        from_json(&profile, || format!("profil de {id}")).map(|profile| Heart {
             id,
             name,
-            personality,
+            profile,
             last_seq,
             created_ms,
+            seed,
         }),
     )
 }
 
 fn journal_kind(kind: Option<&str>) -> Option<JournalKind> {
-    use JournalKind::{Created, Decide, Feel, Profile};
-    [Created, Feel, Decide, Profile]
+    use JournalKind::{Created, Decide, Feel, Impulse, Profile};
+    [Created, Feel, Decide, Profile, Impulse]
         .into_iter()
         .find(|known| Some(known.as_str()) == kind)
 }

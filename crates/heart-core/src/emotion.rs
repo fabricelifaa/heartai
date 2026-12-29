@@ -41,6 +41,16 @@ pub struct Expression {
     pub hint: String,
 }
 
+/// Envie que l'émotion donne au-dessus d'un seuil.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImpulseRule {
+    pub threshold: f64,
+    /// Délai avant qu'une envie prise puisse revenir.
+    pub cooldown_s: u64,
+    pub intent: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmotionDef {
@@ -57,11 +67,14 @@ pub struct EmotionDef {
     pub appraisal: Option<BTreeMap<AppraisalKey, f64>>,
     pub decision: BTreeMap<FeatureKey, f64>,
     pub expression: Expression,
+    pub impulse: Option<ImpulseRule>,
 }
 
 const MAX_NAME_CHARS: usize = 100;
 const MAX_HINT_CHARS: usize = 200;
 const HALF_LIFE_RANGE_S: std::ops::RangeInclusive<u64> = 60..=31_536_000;
+const MAX_INTENT_CHARS: usize = 100;
+const COOLDOWN_RANGE_S: std::ops::RangeInclusive<u64> = 3_600..=31_536_000;
 
 impl EmotionDef {
     pub fn validate(&self) -> Result<(), Invalid> {
@@ -121,6 +134,23 @@ impl EmotionDef {
             return refuse(format!(
                 "expression.hint fait {MAX_HINT_CHARS} caractères au maximum"
             ));
+        }
+        if let Some(impulse) = &self.impulse {
+            check_range("impulse.threshold", impulse.threshold, 0.0, 1.0)?;
+            if !COOLDOWN_RANGE_S.contains(&impulse.cooldown_s) {
+                return refuse(format!(
+                    "impulse.cooldown_s doit être compris entre {} et {} (reçu : {})",
+                    COOLDOWN_RANGE_S.start(),
+                    COOLDOWN_RANGE_S.end(),
+                    impulse.cooldown_s
+                ));
+            }
+            if impulse.intent.trim().is_empty() || impulse.intent.chars().count() > MAX_INTENT_CHARS
+            {
+                return refuse(format!(
+                    "impulse.intent doit faire de 1 à {MAX_INTENT_CHARS} caractères"
+                ));
+            }
         }
         Ok(())
     }

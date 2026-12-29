@@ -7,12 +7,12 @@ Merci de votre intérêt. Les rapports de bug, les idées, les corrections et le
 Ouvrez une issue. Pour un bug, indiquez :
 
 - votre système et le résultat de `heartai --version` ;
-- la commande ou l'appel MCP en cause ;
+- la commande, l'appel MCP ou la requête HTTP en cause ;
 - le résultat attendu et le résultat obtenu.
 
 Ne joignez pas la sortie de `heartai export` ni votre fichier de base sans les relire : ils contiennent le texte des souvenirs et des événements.
 
-Pour un changement important, ouvrez une issue avant d'écrire le code. C'est nécessaire pour toute modification d'une formule, du schéma SQL ou d'un outil MCP, qui sont fixés par le [cahier des charges](<Cahier des charges technique le cœur IA.md>).
+Pour un changement important, ouvrez une issue avant d'écrire le code. C'est nécessaire pour toute modification d'une formule, du schéma SQL, d'un outil MCP ou d'une route HTTP, qui sont fixés par le [cahier des charges](docs/cahier-des-charges.md).
 
 ## Préparer son poste
 
@@ -36,15 +36,16 @@ cargo test --workspace
 Si le changement touche au calcul ou au stockage, mesurez aussi la vitesse :
 
 ```sh
-cargo test --release -p heart-plugins --test engine -- --ignored --nocapture
+cargo test --release -p heart-engine --test engine -- --ignored --nocapture
 ```
 
 Gardez une pull request par sujet, avec un test pour chaque comportement ajouté ou corrigé.
 
 ## Règles du code
 
-- **Calcul pur :** `heart-core` n'accède ni au disque, ni au réseau, ni à l'horloge. L'heure et l'état sont des paramètres.
+- **Calcul pur :** `heart-core` n'accède ni au disque, ni au réseau, ni à l'horloge. L'heure et l'état sont des paramètres. La graine du hasard aussi.
 - **Déterminisme :** le même journal doit toujours donner le même état. Utilisez `libm` pour les fonctions mathématiques, et parcourez les sommes dans l'ordre alphabétique des clés.
+- **Hasard :** tout tirage passe par `Seed`, dans `heart-core`, pour rester rejouable. La graine d'un cœur n'apparaît jamais dans une réponse, un export ou un journal technique.
 - **Aucune émotion en dur :** toutes passent par le format de plugin, y compris celles de départ.
 - **Sûreté :** pas de `unsafe`, et pas de `unwrap` hors des tests.
 - **Confidentialité :** aucun texte d'événement, de question ou de souvenir dans les journaux techniques ou les erreurs internes. En mode `serve`, `stdout` est réservé à MCP.

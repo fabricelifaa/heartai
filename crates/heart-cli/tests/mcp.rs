@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
-#[path = "../../heart-plugins/tests/support/mod.rs"]
+#[path = "../../heart-engine/tests/support/mod.rs"]
 mod support;
 
 use std::process::Stdio;
