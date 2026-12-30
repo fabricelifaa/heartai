@@ -1,4 +1,9 @@
-# heartai
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/heartai-logo-dark.svg">
+    <img src="docs/images/logo/heartai-logo-light.svg" alt="heartai" width="420">
+  </picture>
+</h1>
 
 heartai donne à un modèle d'IA une personnalité stable et des émotions **simulées** qui influencent ses choix. C'est un moteur local en Rust, relié au modèle par un serveur MCP et un skill. Il fonctionne aussi seul, dans un jeu ou une application. Le modèle n'éprouve rien : le moteur calcule des nombres, de façon rejouable et explicable.
 
@@ -6,9 +11,15 @@ Le cahier des charges est dans [docs/cahier-des-charges.md](docs/cahier-des-char
 
 ## Démarrer
 
+Télécharger l'archive de son système dans la [dernière release](https://github.com/fabricelifaa/heartai/releases/latest) et placer `heartai` dans le `PATH`, ou compiler depuis les sources :
+
 ```sh
 cargo install --path crates/heart-cli
+```
 
+Créer ensuite des cœurs, depuis le dossier du projet ou de l'archive :
+
+```sh
 heartai heart create rex  --name Rex  --profile examples/profiles/game-character.toml
 heartai heart create alba --name Alba --profile examples/profiles/companion.toml
 heartai heart show rex
@@ -131,6 +142,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --release -p heart-engine --test engine -- --ignored --nocapture   # vitesse
 ```
+
+## Versions
+
+Les numéros suivent [SemVer](https://semver.org/lang/fr/). Les changements de chaque version sont dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Contribuer
 

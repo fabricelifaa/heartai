@@ -64,6 +64,17 @@ Toute modification d'une émotion publiée demande un nouveau numéro de `versio
 
 Pour un composant WebAssembly, joignez le code source et le fichier `emotion.wasm` recompilé avec les commandes du [README](README.md#ajouter-une-émotion).
 
+## Publier une version
+
+Tous les crates partagent le numéro `version` de `[workspace.package]`, dans `Cargo.toml`. Décrivez chaque changement visible dans la partie « Non publié » de [CHANGELOG.md](CHANGELOG.md). Pour publier :
+
+1. Changez `version` dans `Cargo.toml`, puis lancez `cargo build` pour mettre à jour `Cargo.lock`.
+2. Dans `CHANGELOG.md`, déplacez « Non publié » sous le nouveau numéro, avec la date, et mettez à jour les liens du bas.
+3. Poussez le commit sur `main` et attendez que l'intégration continue réussisse.
+4. Créez et poussez le tag : `git tag -a v0.2.0 -m "heartai v0.2.0"`, puis `git push origin v0.2.0`.
+
+Le tag lance `.github/workflows/release.yml`, qui compile les binaires et publie la release avec les notes du journal. Il échoue si le tag et `Cargo.toml` diffèrent. Les binaires macOS sont ajoutés après coup : si leur job échoue faute de machine, relancez-le.
+
 ## Licence des contributions
 
 En proposant une contribution, vous acceptez qu'elle soit distribuée sous la [licence MIT](LICENSE) du projet.
